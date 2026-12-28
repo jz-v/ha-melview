@@ -1,2 +1,5 @@
 pytest-homeassistant-custom-component==0.13.375
 ruff==0.17.8
+# The version Home Assistant 2026.10 pins; the test package's Bluetooth fixture
+# fails with habluetooth 10. Keep in step with the test package.
+habluetooth==7.1.2

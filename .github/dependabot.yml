@@ -5,6 +5,9 @@ updates:
     # Pinned to the minimum Home Assistant version in hacs.json, raised by hand
     exclude-paths:
       - requirements_test_min.txt
+    ignore:
+      # Pinned to the version the test package's Home Assistant uses
+      - dependency-name: habluetooth
     schedule:
       interval: weekly
 
