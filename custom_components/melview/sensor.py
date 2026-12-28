@@ -5,6 +5,7 @@ from __future__ import annotations
 from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
+    SensorEntityDescription,
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
@@ -12,9 +13,30 @@ from homeassistant.const import PERCENTAGE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .coordinator import MelViewCoordinator
 from .entity import MelViewBaseEntity
+from .melview import MelViewZone
 
 PARALLEL_UPDATES = 0
+
+# Readings some zone controllers report for each zone; key is the MelViewZone
+# attribute holding it
+ZONE_SENSORS = (
+    SensorEntityDescription(
+        key="temperature",
+        name="Temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+    SensorEntityDescription(
+        key="humidity",
+        name="Humidity",
+        device_class=SensorDeviceClass.HUMIDITY,
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+    ),
+)
 
 
 async def async_setup_entry(
@@ -36,7 +58,42 @@ async def async_setup_entry(
                     MelViewCoreEfficiencySensor(coordinator),
                 ]
             )
+        entities.extend(
+            MelViewZoneSensor(coordinator, zone, description)
+            for zone in coordinator.get_zones()
+            for description in ZONE_SENSORS
+            if getattr(zone, description.key) is not None
+        )
     async_add_entities(entities)
+
+
+class MelViewZoneSensor(MelViewBaseEntity, SensorEntity):
+    """Sensor for a reading the zone controller reports for one zone."""
+
+    def __init__(
+        self,
+        coordinator: MelViewCoordinator,
+        zone: MelViewZone,
+        description: SensorEntityDescription,
+    ):
+        """Initialize the sensor for one zone."""
+        super().__init__(coordinator, coordinator.device)
+        self.entity_description = description
+        self._id = zone.id
+        self._attr_unique_id = f"{coordinator.get_id()}-{zone.id}_{description.key}"
+        self._attr_name = f"Zone {zone.name} {description.name}"
+
+    @property
+    def available(self) -> bool:
+        """Return False once the unit stops reporting this zone."""
+        return super().available and self.coordinator.get_zone(self._id) is not None
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the zone's reading."""
+        key = self.entity_description.key
+        zone = self.coordinator.get_zone(self._id)
+        return self._float(f"zone {self._id} {key}", getattr(zone, key))
 
 
 class MelViewCurrentTempSensor(MelViewBaseEntity, SensorEntity):

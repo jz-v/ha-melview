@@ -35,13 +35,17 @@ class MelViewBaseEntity(CoordinatorEntity[MelViewCoordinator]):
 
     def _data_float(self, key: str) -> float | None:
         """Return a numeric value from the unit data, or None if missing or invalid."""
-        value = (self.coordinator.data or {}).get(key)
+        return self._float(key, (self.coordinator.data or {}).get(key))
+
+    @staticmethod
+    def _float(name: str, value) -> float | None:
+        """Return a reading as a number, or None if missing or invalid."""
         if value is None:
             return None
         try:
             return float(value)
         except (TypeError, ValueError):
-            _LOGGER.error("Invalid %s value: %s", key, value)
+            _LOGGER.error("Invalid %s value: %s", name, value)
             return None
 
     async def _async_command(self, command: Awaitable[None]) -> None:

@@ -219,11 +219,13 @@ class MelViewAuthentication:
 class MelViewZone:
     """A zone of a ducted unit, as last reported by MelView."""
 
-    def __init__(self, id, name, status):
+    def __init__(self, id, name, status, temperature=None, humidity=None):
         """Initialize the zone."""
         self.id = id
         self.name = name
         self.status = status
+        self.temperature = temperature
+        self.humidity = humidity
 
 
 class MelViewDevice:
@@ -387,7 +389,15 @@ class MelViewDevice:
 
         if "zones" in self._json:
             self._zones = {
-                z["zoneid"]: MelViewZone(z["zoneid"], z["name"], z["status"])
+                z["zoneid"]: MelViewZone(
+                    z["zoneid"],
+                    z["name"],
+                    z["status"],
+                    # Some zone controllers name it roomtemp, which the
+                    # MelView app reads when temp is missing
+                    z.get("temp", z.get("roomtemp")),
+                    z.get("humidity"),
+                )
                 for z in self._json["zones"]
             }
         return self._json

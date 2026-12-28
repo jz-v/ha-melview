@@ -1,7 +1,7 @@
 """Tests for the MelView sensors."""
 
 from homeassistant.components.climate import ATTR_CURRENT_TEMPERATURE
-from homeassistant.const import STATE_UNKNOWN
+from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 import pytest
@@ -82,6 +82,77 @@ async def test_invalid_temperature_is_unknown(
 
     assert hass.states.get(ROOM_TEMP).state == STATE_UNKNOWN
     assert "Invalid roomtemp value: --" in caplog.text
+
+
+LOUNGE_TEMP = "sensor.ducted_ac_zone_lounge_temperature"
+LOUNGE_HUMIDITY = "sensor.ducted_ac_zone_lounge_humidity"
+BEDROOM_TEMP = "sensor.ducted_ac_zone_bedroom_temperature"
+BEDROOM_HUMIDITY = "sensor.ducted_ac_zone_bedroom_humidity"
+
+
+@pytest.fixture
+def zone_readings_api(melview_api: MelViewApi) -> MelViewApi:
+    """Return the fake MelView API with zones that report readings, like those in issue #41."""
+    lounge, bedroom = melview_api.unit["zones"]
+    lounge.update(temp=23, humidity=52)
+    bedroom.update(temp=21.5)
+    return melview_api
+
+
+async def test_zone_sensors(
+    hass: HomeAssistant, zone_readings_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """Each reading a zone reports gets a sensor."""
+    await setup_entry(hass, config_entry)
+
+    state = hass.states.get(LOUNGE_TEMP)
+    assert state.state == "23.0"
+    assert state.attributes["unit_of_measurement"] == "°C"
+    assert state.attributes["device_class"] == "temperature"
+    state = hass.states.get(LOUNGE_HUMIDITY)
+    assert state.state == "52.0"
+    assert state.attributes["unit_of_measurement"] == "%"
+    assert state.attributes["device_class"] == "humidity"
+    assert hass.states.get(BEDROOM_TEMP).state == "21.5"
+    assert hass.states.get(BEDROOM_HUMIDITY) is None
+
+
+async def test_no_zone_sensors(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """Zones that report no readings get no sensors."""
+    assert hass.states.async_entity_ids("sensor") == [ROOM_TEMP]
+
+
+async def test_zone_room_temperature(
+    hass: HomeAssistant, melview_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """A zone temperature reported as roomtemp is used, as in the MelView app."""
+    melview_api.unit["zones"][0]["roomtemp"] = 22
+    await setup_entry(hass, config_entry)
+
+    assert hass.states.get(LOUNGE_TEMP).state == "22.0"
+
+
+async def test_zone_readings_change(
+    hass: HomeAssistant,
+    zone_readings_api: MelViewApi,
+    init_integration: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Missing or invalid zone readings are unknown, and a zone no longer reported is unavailable."""
+    coordinator = init_integration.runtime_data.coordinators[0]
+    lounge, bedroom = zone_readings_api.unit["zones"]
+    del lounge["humidity"]
+    lounge["temp"] = "--"
+    zone_readings_api.unit["zones"].remove(bedroom)
+
+    await coordinator.async_refresh()
+
+    assert hass.states.get(LOUNGE_HUMIDITY).state == STATE_UNKNOWN
+    assert hass.states.get(LOUNGE_TEMP).state == STATE_UNKNOWN
+    assert "Invalid zone 1 temperature value: --" in caplog.text
+    assert hass.states.get(BEDROOM_TEMP).state == STATE_UNAVAILABLE
 
 
 async def test_lossnay_sensors(
