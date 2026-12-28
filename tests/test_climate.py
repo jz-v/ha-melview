@@ -16,12 +16,18 @@ from homeassistant.components.climate import (
     ATTR_HVAC_MODES,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
+    ATTR_SWING_HORIZONTAL_MODE,
+    ATTR_SWING_HORIZONTAL_MODES,
+    ATTR_SWING_MODE,
+    ATTR_SWING_MODES,
     ATTR_TARGET_TEMP_HIGH,
     ATTR_TARGET_TEMP_LOW,
     ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
     SERVICE_SET_FAN_MODE,
     SERVICE_SET_HVAC_MODE,
+    SERVICE_SET_SWING_HORIZONTAL_MODE,
+    SERVICE_SET_SWING_MODE,
     SERVICE_SET_TEMPERATURE,
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
@@ -520,6 +526,181 @@ async def test_zones_set_temperature(
     features = state.attributes[ATTR_SUPPORTED_FEATURES]
     assert not features & ClimateEntityFeature.TARGET_TEMPERATURE
     assert not features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+
+
+VERTICAL = [
+    "Auto",
+    "Position 1",
+    "Position 2",
+    "Position 3",
+    "Position 4",
+    "Position 5",
+    "Swing",
+]
+HORIZONTAL = [
+    "Auto",
+    "Left",
+    "Left-Centre",
+    "Centre",
+    "Right-Centre",
+    "Right",
+    "Left-Right",
+    "Swing",
+]
+SWING = ClimateEntityFeature.SWING_MODE | ClimateEntityFeature.SWING_HORIZONTAL_MODE
+
+
+@pytest.fixture
+def vane_api(melview_api: MelViewApi) -> MelViewApi:
+    """Return the fake MelView API with a unit that has vertical and horizontal vanes, like those in issue #40."""
+    melview_api.caps.update(hasairdir=1, hasairdirh=1, hasswing=1, hasairauto=1)
+    return melview_api
+
+
+async def test_air_direction(
+    hass: HomeAssistant, vane_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """Vertical and horizontal air direction are the swing and horizontal swing modes."""
+    await setup_entry(hass, config_entry)
+
+    state = hass.states.get(CLIMATE)
+    assert state.attributes[ATTR_SWING_MODE] == "Position 5"
+    assert state.attributes[ATTR_SWING_MODES] == VERTICAL
+    assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == "Auto"
+    assert state.attributes[ATTR_SWING_HORIZONTAL_MODES] == HORIZONTAL
+
+
+@pytest.mark.parametrize(
+    ("caps", "features"),
+    [
+        ({"hasairdirh": 0}, ClimateEntityFeature.SWING_MODE),
+        ({"hasairdir": 0}, ClimateEntityFeature.SWING_HORIZONTAL_MODE),
+        ({"hasairdir": 0, "hasairdirh": 0}, 0),
+    ],
+)
+async def test_air_direction_from_capabilities(
+    hass: HomeAssistant,
+    vane_api: MelViewApi,
+    config_entry: MockConfigEntry,
+    caps: dict[str, int],
+    features: ClimateEntityFeature,
+) -> None:
+    """Only the vanes the unit has are offered."""
+    vane_api.caps.update(caps)
+    await setup_entry(hass, config_entry)
+
+    state = hass.states.get(CLIMATE)
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] & SWING == features
+
+
+@pytest.mark.parametrize(
+    ("caps", "modes"),
+    [
+        ({"hasairauto": 0}, VERTICAL[1:]),
+        ({"hasswing": 0}, VERTICAL[:-1]),
+        ({"hasairauto": None, "hasswing": None}, VERTICAL[1:-1]),
+    ],
+)
+async def test_vertical_auto_and_swing_from_capabilities(
+    hass: HomeAssistant,
+    vane_api: MelViewApi,
+    config_entry: MockConfigEntry,
+    caps: dict[str, int | None],
+    modes: list[str],
+) -> None:
+    """Vertical Auto and Swing are offered only when the unit reports them, as in the MelView app; None means the flag is missing."""
+    for key, value in caps.items():
+        if value is None:
+            del vane_api.caps[key]
+        else:
+            vane_api.caps[key] = value
+    await setup_entry(hass, config_entry)
+
+    state = hass.states.get(CLIMATE)
+    assert state.attributes[ATTR_SWING_MODES] == modes
+    assert state.attributes[ATTR_SWING_HORIZONTAL_MODES] == HORIZONTAL
+
+
+async def test_unoffered_air_direction_shown(
+    hass: HomeAssistant, vane_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """A direction the unit reports is shown even when it is not offered."""
+    vane_api.caps["hasairauto"] = 0
+    vane_api.unit["airdir"] = 0
+    await setup_entry(hass, config_entry)
+
+    assert hass.states.get(CLIMATE).attributes[ATTR_SWING_MODE] == "Auto"
+
+
+@pytest.mark.parametrize(
+    ("service", "data", "command"),
+    [
+        (SERVICE_SET_SWING_MODE, {ATTR_SWING_MODE: "Swing"}, "AV7"),
+        (
+            SERVICE_SET_SWING_HORIZONTAL_MODE,
+            {ATTR_SWING_HORIZONTAL_MODE: "Left-Right"},
+            "AH8",
+        ),
+    ],
+)
+async def test_set_air_direction(
+    hass: HomeAssistant,
+    vane_api: MelViewApi,
+    config_entry: MockConfigEntry,
+    service: str,
+    data: dict[str, str],
+    command: str,
+) -> None:
+    """Setting an air direction sends its code and updates the entity."""
+    await setup_entry(hass, config_entry)
+
+    await call(hass, service, **data)
+
+    assert vane_api.commands == [command]
+    state = hass.states.get(CLIMATE)
+    for key, value in data.items():
+        assert state.attributes[key] == value
+
+
+async def test_air_direction_hidden_while_off(
+    hass: HomeAssistant, vane_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """As in the MelView app, air direction cannot be seen or changed while the unit is off."""
+    vane_api.unit["power"] = 0
+    await setup_entry(hass, config_entry)
+
+    state = hass.states.get(CLIMATE)
+    assert not state.attributes[ATTR_SUPPORTED_FEATURES] & SWING
+    assert ATTR_SWING_MODES not in state.attributes
+    assert ATTR_SWING_HORIZONTAL_MODES not in state.attributes
+    with pytest.raises(ServiceValidationError):
+        await call(hass, SERVICE_SET_SWING_MODE, **{ATTR_SWING_MODE: "Swing"})
+    assert vane_api.commands == []
+
+
+async def test_unknown_air_direction(
+    hass: HomeAssistant,
+    vane_api: MelViewApi,
+    config_entry: MockConfigEntry,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An air direction code the integration does not know is unknown and is warned about once."""
+    vane_api.unit["airdirh"] = 6
+    await setup_entry(hass, config_entry)
+    await config_entry.runtime_data.coordinators[0].async_refresh()
+
+    assert hass.states.get(CLIMATE).attributes[ATTR_SWING_HORIZONTAL_MODE] is None
+    [record] = [
+        record
+        for record in caplog.records
+        if "air direction code" in record.getMessage()
+    ]
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        "Unit Ducted AC reported horizontal air direction code 6, which is not "
+        "one of its known directions. Please raise an issue with a diagnostics "
+        "download attached: https://github.com/jz-v/ha-melview#reporting-issues"
+    )
 
 
 def expire_cached_data(freezer: FrozenDateTimeFactory) -> None:

@@ -48,6 +48,30 @@ LOSSNAY_PRESETS = {
     "Auto Lossnay": 3,
 }
 
+# Air direction codes in airdir/airdirh and the AV/AH commands, named as in
+# the MelView app but with Centre throughout (the app also uses Center)
+VERTICAL_VANE = {
+    0: "Auto",
+    1: "Position 1",
+    2: "Position 2",
+    3: "Position 3",
+    4: "Position 4",
+    5: "Position 5",
+    7: "Swing",
+}
+HORIZONTAL_VANE = {
+    0: "Auto",
+    1: "Left",
+    2: "Left-Centre",
+    3: "Centre",
+    4: "Right-Centre",
+    5: "Right",
+    8: "Left-Right",
+    12: "Swing",
+}
+VERTICAL_VANE_CODES = {label: code for code, label in VERTICAL_VANE.items()}
+HORIZONTAL_VANE_CODES = {label: code for code, label in HORIZONTAL_VANE.items()}
+
 # Units with a temperature controlling zone controller keep a set temperature
 # per mode in these fields instead of settemp, as in the MelView app
 MODE_SETPOINT_FIELDS = {MODE[HVACMode.HEAT]: "setheat", MODE[HVACMode.COOL]: "setcool"}
@@ -226,6 +250,8 @@ class MelViewDevice:
         self.dualset = False
         self.deadband = 0
         self.zone_temp_control = False
+        self.vertical_vane = {}
+        self.horizontal_vane = {}
 
     async def async_refresh_device_caps(self):
         """Fetch the unit capabilities and derive fan speeds, temperature ranges and local IP."""
@@ -290,6 +316,19 @@ class MelViewDevice:
         self.dualset = positive_number(self._caps, "dualset") is not None
         self.deadband = positive_number(self._caps, "deadband") or 0
         self.zone_temp_control = self._caps.get("zonever") == 2
+        # As in the MelView app, vertical Auto and Swing are offered only when
+        # the unit reports them, and horizontal Auto and Swing always
+        self.vertical_vane = {}
+        if self._caps.get("hasairdir") == 1:
+            self.vertical_vane = {
+                code: label
+                for code, label in VERTICAL_VANE.items()
+                if (label != "Auto" or self._caps.get("hasairauto") == 1)
+                and (label != "Swing" or self._caps.get("hasswing") == 1)
+            }
+        self.horizontal_vane = (
+            dict(HORIZONTAL_VANE) if self._caps.get("hasairdirh") == 1 else {}
+        )
         if "error" in self._caps and self._caps["error"] != "ok":
             _LOGGER.warning(
                 "%s unit capabilities error: %s, attempting to continue",
@@ -580,6 +619,14 @@ class MelViewDevice:
             raise MelViewValidationError(f"Mode {mode} not supported")
         await self._async_ensure_power_on()
         return await self.async_send_command(f"MD{self.modes[mode]}")
+
+    async def async_set_vertical_vane(self, position):
+        """Set the vertical air direction by label."""
+        return await self.async_send_command(f"AV{VERTICAL_VANE_CODES[position]}")
+
+    async def async_set_horizontal_vane(self, position):
+        """Set the horizontal air direction by label."""
+        return await self.async_send_command(f"AH{HORIZONTAL_VANE_CODES[position]}")
 
     async def async_enable_zone(self, zoneid):
         """Turn on a zone."""

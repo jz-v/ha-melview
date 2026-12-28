@@ -11,6 +11,7 @@ Home Assistant integration for [AU/NZ Mitsubishi Electric Air Conditioners with 
 Features:
  - fast (local) commands
  - zone control support (for ducted systems)
+ - vertical and horizontal air direction, as the climate entity's swing modes (units with adjustable vanes)
  - standby/preheating detection
  - room temperature sensor entity
  - Lossnay ERV support (experimental, see below)

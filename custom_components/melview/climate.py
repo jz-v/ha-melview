@@ -22,7 +22,7 @@ from homeassistant.const import (
 from .const import REPORT_ISSUE_URL
 from .coordinator import MelViewCoordinator
 from .entity import MelViewBaseEntity
-from .melview import MODE
+from .melview import HORIZONTAL_VANE, MODE, VERTICAL_VANE
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -44,8 +44,8 @@ class MelViewClimate(MelViewBaseEntity, ClimateEntity):
 
         self._operations_list = [*self._device.modes, HVACMode.OFF]
         self._speeds_list = list(self._device.fan_keyed)
-        # Fan codes already warned about, so each is logged once
-        self._unknown_fan_codes: set = set()
+        # (field, code) pairs already warned about, so each is logged once
+        self._unknown_codes: set = set()
 
         self._precision = PRECISION_WHOLE
         self._target_step = 1.0
@@ -65,6 +65,12 @@ class MelViewClimate(MelViewBaseEntity, ClimateEntity):
         features = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
         if self._device.fan:
             features |= ClimateEntityFeature.FAN_MODE
+        # The MelView app hides air direction while the unit is off
+        if self.hvac_mode != HVACMode.OFF:
+            if self._device.vertical_vane:
+                features |= ClimateEntityFeature.SWING_MODE
+            if self._device.horizontal_vane:
+                features |= ClimateEntityFeature.SWING_HORIZONTAL_MODE
         data = self.coordinator.data
         if self._device.zones_set_temperature(data):
             return features
@@ -183,27 +189,62 @@ class MelViewClimate(MelViewBaseEntity, ClimateEntity):
         """Get possible operating modes."""
         return self._operations_list
 
-    @property
-    def fan_mode(self) -> str | None:
-        """Return the current fan speed label."""
-        code = self.coordinator.data.get("setfan")
-        label = self._device.fan.get(code)
-        if label is None and code is not None and code not in self._unknown_fan_codes:
-            self._unknown_fan_codes.add(code)
+    def _reported_label(
+        self, labels: dict, field: str, name: str, plural: str
+    ) -> str | None:
+        """Return the label for the code the unit reports, warning once if unknown."""
+        code = self.coordinator.data.get(field)
+        label = labels.get(code)
+        if (
+            label is None
+            and code is not None
+            and (field, code) not in self._unknown_codes
+        ):
+            self._unknown_codes.add((field, code))
             _LOGGER.warning(
-                "Unit %s reported fan speed code %s, which is not one of its "
-                "known speeds. Please raise an issue with a diagnostics "
-                "download attached: %s",
+                "Unit %s reported %s code %s, which is not one of its known %s. "
+                "Please raise an issue with a diagnostics download attached: %s",
                 self._device.get_friendly_name(),
+                name,
                 code,
+                plural,
                 REPORT_ISSUE_URL,
             )
         return label
 
     @property
+    def fan_mode(self) -> str | None:
+        """Return the current fan speed label."""
+        return self._reported_label(self._device.fan, "setfan", "fan speed", "speeds")
+
+    @property
     def fan_modes(self):
         """Get the possible fan speeds."""
         return self._speeds_list
+
+    @property
+    def swing_mode(self) -> str | None:
+        """Return the vertical air direction."""
+        return self._reported_label(
+            VERTICAL_VANE, "airdir", "vertical air direction", "directions"
+        )
+
+    @property
+    def swing_modes(self) -> list[str]:
+        """Return the vertical air directions the unit has."""
+        return list(self._device.vertical_vane.values())
+
+    @property
+    def swing_horizontal_mode(self) -> str | None:
+        """Return the horizontal air direction."""
+        return self._reported_label(
+            HORIZONTAL_VANE, "airdirh", "horizontal air direction", "directions"
+        )
+
+    @property
+    def swing_horizontal_modes(self) -> list[str]:
+        """Return the horizontal air directions the unit has."""
+        return list(self._device.horizontal_vane.values())
 
     @property
     def hvac_action(self):
@@ -250,6 +291,20 @@ class MelViewClimate(MelViewBaseEntity, ClimateEntity):
             message=f"Fan speed set to {parsed_speed}",
             entity_id=self.entity_id,
         )
+
+    async def async_set_swing_mode(self, swing_mode: str) -> None:
+        """Set the vertical air direction."""
+        _LOGGER.debug("Set vertical air direction: %s", swing_mode)
+        await self._async_command(self._device.async_set_vertical_vane(swing_mode))
+        await self.coordinator.async_refresh()
+
+    async def async_set_swing_horizontal_mode(self, swing_horizontal_mode: str) -> None:
+        """Set the horizontal air direction."""
+        _LOGGER.debug("Set horizontal air direction: %s", swing_horizontal_mode)
+        await self._async_command(
+            self._device.async_set_horizontal_vane(swing_horizontal_mode)
+        )
+        await self.coordinator.async_refresh()
 
     async def async_set_hvac_mode(self, hvac_mode) -> None:
         """Set the operating mode, turning the unit off for HVACMode.OFF."""

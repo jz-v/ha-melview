@@ -179,6 +179,10 @@ class MelViewApi:
             self.unit["setcool"] = f"{float(value):g}"
         elif code == "FS":
             self.unit["setfan"] = int(float(value))
+        elif code == "AV":
+            self.unit["airdir"] = int(value)
+        elif code == "AH":
+            self.unit["airdirh"] = int(value)
         elif command[0] == "Z":
             zone_id, status = int(command[1:-1]), int(command[-1])
             for zone in self.unit["zones"]:
