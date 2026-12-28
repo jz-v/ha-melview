@@ -48,6 +48,20 @@ LOSSNAY_PRESETS = {
     "Auto Lossnay": 3,
 }
 
+# Units with a temperature controlling zone controller keep a set temperature
+# per mode in these fields instead of settemp, as in the MelView app
+MODE_SETPOINT_FIELDS = {MODE[HVACMode.HEAT]: "setheat", MODE[HVACMode.COOL]: "setcool"}
+SETPOINT_COMMANDS = {"setheat": "TH", "setcool": "TL"}
+
+
+def positive_number(data: dict, field: str) -> float | None:
+    """Return a number above 0 from MelView data, else None (MelView sends 0 for none)."""
+    try:
+        value = float(data.get(field))
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
 
 class MelViewError(Exception):
     """Error communicating with the MelView API."""
@@ -209,6 +223,9 @@ class MelViewDevice:
         self.model = None
         self.modes = dict(MODE)
         self.temp_ranges = {}
+        self.dualset = False
+        self.deadband = 0
+        self.zone_temp_control = False
 
     async def async_refresh_device_caps(self):
         """Fetch the unit capabilities and derive fan speeds, temperature ranges and local IP."""
@@ -267,6 +284,12 @@ class MelViewDevice:
             self.model = self._caps["modelname"]
         if "halfdeg" in self._caps and self._caps["halfdeg"] == 1:
             self.halfdeg = True
+        # dualset: separate heat and cool set temperatures in Auto, kept at
+        # least deadband apart. zonever 2: a zone controller that controls
+        # the temperature.
+        self.dualset = positive_number(self._caps, "dualset") is not None
+        self.deadband = positive_number(self._caps, "deadband") or 0
+        self.zone_temp_control = self._caps.get("zonever") == 2
         if "error" in self._caps and self._caps["error"] != "ok":
             _LOGGER.warning(
                 "%s unit capabilities error: %s, attempting to continue",
@@ -469,13 +492,44 @@ class MelViewDevice:
 
         return self._json["power"]
 
+    @staticmethod
+    def zones_set_temperature(data: dict) -> bool:
+        """Return True if each zone has its own set temperatures and the unit none."""
+        return str(data.get("ztc")) == "1"
+
+    def setpoint_field(self, data: dict) -> str:
+        """Return the unit data field holding the set temperature for the set mode."""
+        field = MODE_SETPOINT_FIELDS.get(data.get("setmode"))
+        if (
+            self.zone_temp_control
+            and field
+            and positive_number(data, field) is not None
+        ):
+            return field
+        return "settemp"
+
+    def has_setpoint_range(self, data: dict) -> bool:
+        """Return True if the unit is in Auto with separate heat and cool set temperatures."""
+        return (
+            self.dualset
+            and data.get("setmode") == MODE[HVACMode.AUTO]
+            and not self.zones_set_temperature(data)
+            and positive_number(data, "setheat") is not None
+            and positive_number(data, "setcool") is not None
+        )
+
     async def async_set_temperature(self, temperature):
         """Set the target temperature."""
         mode = await self.async_get_mode()
+        field = self.setpoint_field(self._json)
+        if field == "settemp":
+            command = f"TS{temperature:.2f}"
+        else:
+            command = f"{SETPOINT_COMMANDS[field]}{temperature:g}"
         temp_range = self.temp_ranges.get(mode)
         if not temp_range:
             _LOGGER.warning("No temperature range available for mode %s", mode.value)
-            return await self.async_send_command(f"TS{temperature:.2f}")
+            return await self.async_send_command(command)
         min_temp = temp_range["min"]
         max_temp = temp_range["max"]
         if not min_temp <= temperature <= max_temp:
@@ -483,7 +537,23 @@ class MelViewDevice:
                 f"Temperature {temperature:.1f} is outside the range "
                 f"{min_temp} to {max_temp} for {mode.value} mode"
             )
-        return await self.async_send_command(f"TS{temperature:.2f}")
+        return await self.async_send_command(command)
+
+    async def async_set_temperature_range(self, heat, cool):
+        """Set the heat and cool set temperatures used in Auto.
+
+        Like the MelView app, a cool set temperature closer to the heat one
+        than the deadband is raised, and the heat one lowered if cool reaches
+        its maximum. Home Assistant has already checked both are within the
+        Auto range, which is the entity's min_temp and max_temp in Auto.
+        """
+        if cool - heat < self.deadband:
+            cool = heat + self.deadband
+            temp_range = self.temp_ranges.get(HVACMode.AUTO)
+            if temp_range and cool > temp_range["max"]:
+                cool = temp_range["max"]
+                heat = max(cool - self.deadband, temp_range["min"])
+        return await self.async_send_command(f"TH{heat:g},TL{cool:g}")
 
     async def _async_ensure_power_on(self):
         """Turn the unit on if it is off."""

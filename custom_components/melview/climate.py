@@ -6,6 +6,8 @@ from homeassistant.components import logbook
 from homeassistant.components.climate import ClimateEntity
 from homeassistant.components.climate.const import (
     ATTR_HVAC_MODE,
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
     ClimateEntityFeature,
     HVACAction,
     HVACMode,
@@ -63,7 +65,12 @@ class MelViewClimate(MelViewBaseEntity, ClimateEntity):
         features = ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
         if self._device.fan:
             features |= ClimateEntityFeature.FAN_MODE
-        if self._set_mode in (
+        data = self.coordinator.data
+        if self._device.zones_set_temperature(data):
+            return features
+        if self._device.has_setpoint_range(data):
+            features |= ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+        elif self._set_mode in (
             HVACMode.AUTO,
             HVACMode.HEAT,
             HVACMode.COOL,
@@ -90,7 +97,22 @@ class MelViewClimate(MelViewBaseEntity, ClimateEntity):
     @property
     def native_target_temperature(self) -> float | None:
         """Get the target temperature."""
-        return self._data_float("settemp")
+        return self._setpoint(self._device.setpoint_field(self.coordinator.data))
+
+    @property
+    def native_target_temperature_low(self) -> float | None:
+        """Get the heat set temperature used in Auto."""
+        return self._setpoint("setheat")
+
+    @property
+    def native_target_temperature_high(self) -> float | None:
+        """Get the cool set temperature used in Auto."""
+        return self._setpoint("setcool")
+
+    def _setpoint(self, field: str) -> float | None:
+        """Return a set temperature, or None for the 0 MelView sends when there is none."""
+        value = self._data_float(field)
+        return value if value is not None and value > 0 else None
 
     # Home Assistant before 2026.11 reads these names instead of the native_
     # ones above. Remove them once the minimum version in hacs.json is 2026.11
@@ -109,6 +131,16 @@ class MelViewClimate(MelViewBaseEntity, ClimateEntity):
     def target_temperature(self) -> float | None:
         """Get the target temperature."""
         return self.native_target_temperature
+
+    @property
+    def target_temperature_low(self) -> float | None:
+        """Get the heat set temperature used in Auto."""
+        return self.native_target_temperature_low
+
+    @property
+    def target_temperature_high(self) -> float | None:
+        """Get the cool set temperature used in Auto."""
+        return self.native_target_temperature_high
 
     @property
     def min_temp(self) -> float:
@@ -195,6 +227,14 @@ class MelViewClimate(MelViewBaseEntity, ClimateEntity):
         if temp is not None:
             _LOGGER.debug("Set temperature %.1f", temp)
             await self._async_command(self._device.async_set_temperature(temp))
+            await self.coordinator.async_refresh()
+        low = kwargs.get(ATTR_TARGET_TEMP_LOW)
+        high = kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        if low is not None and high is not None:
+            _LOGGER.debug("Set temperature range %.1f to %.1f", low, high)
+            await self._async_command(
+                self._device.async_set_temperature_range(low, high)
+            )
             await self.coordinator.async_refresh()
 
     async def async_set_fan_mode(self, fan_mode) -> None:

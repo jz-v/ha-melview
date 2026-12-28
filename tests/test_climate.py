@@ -16,6 +16,8 @@ from homeassistant.components.climate import (
     ATTR_HVAC_MODES,
     ATTR_MAX_TEMP,
     ATTR_MIN_TEMP,
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
     ATTR_TARGET_TEMP_STEP,
     DOMAIN as CLIMATE_DOMAIN,
     SERVICE_SET_FAN_MODE,
@@ -346,6 +348,178 @@ async def test_temperature_without_range_for_mode(
 
     assert melview_api.commands == ["TS22.00"]
     assert "No temperature range available for mode auto" in caplog.text
+
+
+async def test_unset_temperature_is_unknown(
+    hass: HomeAssistant, melview_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """The 0 MelView sends when there is no set temperature is not shown as 0 °C."""
+    melview_api.unit.update(setmode=3, settemp="0")
+    await setup_entry(hass, config_entry)
+
+    assert hass.states.get(CLIMATE).attributes[ATTR_TEMPERATURE] is None
+
+
+@pytest.fixture
+def dualset_api(melview_api: MelViewApi) -> MelViewApi:
+    """Return the fake MelView API with a unit like the one in issue #41.
+
+    Its zone controller controls the temperature, and the unit keeps separate
+    heat and cool set temperatures instead of settemp.
+    """
+    melview_api.caps.update(dualset=1, deadband=2, zonever=2)
+    melview_api.caps["max"]["8"] = {"min": 17, "max": 30}
+    melview_api.unit.update(setmode=8, settemp="0", setheat="17", setcool="24")
+    return melview_api
+
+
+async def test_temperature_range_in_auto(
+    hass: HomeAssistant, dualset_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """In Auto, the heat and cool set temperatures are the low and high targets."""
+    await setup_entry(hass, config_entry)
+
+    state = hass.states.get(CLIMATE)
+    assert state.state == HVACMode.AUTO
+    assert state.attributes[ATTR_TARGET_TEMP_LOW] == 17
+    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == 24
+    assert state.attributes.get(ATTR_TEMPERATURE) is None
+    features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    assert features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+    assert not features & ClimateEntityFeature.TARGET_TEMPERATURE
+    assert state.attributes[ATTR_MIN_TEMP] == 17
+    assert state.attributes[ATTR_MAX_TEMP] == 30
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "command"),
+    [
+        (18, 25.5, "TH18,TL25.5"),
+        (20, 22, "TH20,TL22"),
+        # Closer than the deadband: cool is raised, as in the MelView app
+        (22, 23, "TH22,TL24"),
+        # Cool cannot go above the maximum, so heat is lowered instead
+        (29, 29.5, "TH28,TL30"),
+    ],
+)
+async def test_set_temperature_range(
+    hass: HomeAssistant,
+    dualset_api: MelViewApi,
+    config_entry: MockConfigEntry,
+    low: float,
+    high: float,
+    command: str,
+) -> None:
+    """Setting the range sends both set temperatures in one command."""
+    await setup_entry(hass, config_entry)
+
+    await call(
+        hass,
+        SERVICE_SET_TEMPERATURE,
+        **{ATTR_TARGET_TEMP_LOW: low, ATTR_TARGET_TEMP_HIGH: high},
+    )
+
+    assert dualset_api.commands == [command]
+    heat, cool = (float(value[2:]) for value in command.split(","))
+    state = hass.states.get(CLIMATE)
+    assert state.attributes[ATTR_TARGET_TEMP_LOW] == heat
+    assert state.attributes[ATTR_TARGET_TEMP_HIGH] == cool
+
+
+async def test_temperature_range_outside_auto_range(
+    hass: HomeAssistant, dualset_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """A range outside the unit's Auto range is rejected."""
+    await setup_entry(hass, config_entry)
+
+    with pytest.raises(ServiceValidationError):
+        await call(
+            hass,
+            SERVICE_SET_TEMPERATURE,
+            **{ATTR_TARGET_TEMP_LOW: 16, ATTR_TARGET_TEMP_HIGH: 24},
+        )
+    assert dualset_api.commands == []
+
+
+@pytest.mark.parametrize(
+    ("setmode", "temperature", "new_temperature", "command"),
+    [(1, 17, 20, "TH20"), (3, 24, 23.5, "TL23.5")],
+)
+async def test_heat_and_cool_set_temperatures(
+    hass: HomeAssistant,
+    dualset_api: MelViewApi,
+    config_entry: MockConfigEntry,
+    setmode: int,
+    temperature: float,
+    new_temperature: float,
+    command: str,
+) -> None:
+    """In Heat and Cool, the set temperature for that mode is shown and set."""
+    dualset_api.unit["setmode"] = setmode
+    await setup_entry(hass, config_entry)
+    assert hass.states.get(CLIMATE).attributes[ATTR_TEMPERATURE] == temperature
+
+    await call(hass, SERVICE_SET_TEMPERATURE, temperature=new_temperature)
+
+    assert dualset_api.commands == [command]
+    assert hass.states.get(CLIMATE).attributes[ATTR_TEMPERATURE] == new_temperature
+
+
+@pytest.mark.parametrize(
+    ("caps", "unit"),
+    [
+        # No temperature controlling zone controller
+        ({"zonever": 1}, {"setmode": 1, "settemp": "21"}),
+        # No heat set temperature reported in Heat
+        ({}, {"setmode": 1, "settemp": "21", "setheat": "0"}),
+        # Auto without both set temperatures
+        ({}, {"setmode": 8, "settemp": "21", "setheat": None}),
+        # No dual set point in Auto
+        ({"dualset": 0}, {"setmode": 8, "settemp": "21"}),
+    ],
+)
+async def test_single_set_temperature_used(
+    hass: HomeAssistant,
+    dualset_api: MelViewApi,
+    config_entry: MockConfigEntry,
+    caps: dict[str, int],
+    unit: dict[str, Any],
+) -> None:
+    """Without what the MelView app needs for separate set temperatures, settemp is used."""
+    dualset_api.caps.update(caps)
+    for key, value in unit.items():
+        if value is None:
+            del dualset_api.unit[key]
+        else:
+            dualset_api.unit[key] = value
+    await setup_entry(hass, config_entry)
+
+    state = hass.states.get(CLIMATE)
+    assert state.attributes[ATTR_TEMPERATURE] == 21
+    assert state.attributes[ATTR_SUPPORTED_FEATURES] & (
+        ClimateEntityFeature.TARGET_TEMPERATURE
+    )
+    await call(hass, SERVICE_SET_TEMPERATURE, temperature=22)
+    assert dualset_api.commands == ["TS22.00"]
+
+
+@pytest.mark.parametrize("setmode", [1, 3, 8])
+async def test_zones_set_temperature(
+    hass: HomeAssistant,
+    dualset_api: MelViewApi,
+    config_entry: MockConfigEntry,
+    setmode: int,
+) -> None:
+    """When each zone has its own set temperatures, the unit shows none, as in the MelView app."""
+    dualset_api.unit.update(setmode=setmode, ztc=1)
+    await setup_entry(hass, config_entry)
+
+    state = hass.states.get(CLIMATE)
+    assert state.attributes.get(ATTR_TEMPERATURE) is None
+    assert state.attributes.get(ATTR_TARGET_TEMP_LOW) is None
+    features = state.attributes[ATTR_SUPPORTED_FEATURES]
+    assert not features & ClimateEntityFeature.TARGET_TEMPERATURE
+    assert not features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
 
 
 def expire_cached_data(freezer: FrozenDateTimeFactory) -> None:

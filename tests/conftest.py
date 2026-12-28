@@ -160,8 +160,12 @@ class MelViewApi:
             raise ClientError("No route to host")
         return AiohttpClientMockResponse(method, url, status=self._status("smart"))
 
-    def _apply(self, command: str) -> None:
+    def _apply(self, commands: str) -> None:
         """Update the unit state the way the real unit would."""
+        for command in commands.split(","):
+            self._apply_one(command)
+
+    def _apply_one(self, command: str) -> None:
         code, value = command[:2], command[2:]
         if code == "PW":
             self.unit["power"] = int(value)
@@ -169,6 +173,10 @@ class MelViewApi:
             self.unit["setmode"] = int(value)
         elif code == "TS":
             self.unit["settemp"] = f"{float(value):g}"
+        elif code == "TH":
+            self.unit["setheat"] = f"{float(value):g}"
+        elif code == "TL":
+            self.unit["setcool"] = f"{float(value):g}"
         elif code == "FS":
             self.unit["setfan"] = int(float(value))
         elif command[0] == "Z":
