@@ -110,6 +110,10 @@ class MelViewLossnayFan(MelViewBaseEntity, FanEntity):
 
     async def async_set_percentage(self, percentage: int) -> None:
         """Set the fan speed from a percentage."""
+        if percentage == 0:
+            await self.async_turn_off()
+            return
+
         code = percentage_to_ordered_list_item(self._speed_codes, percentage)
         _LOGGER.debug(
             "Lossnay fan set speed with percentage=%d, mapped code=%s", percentage, code

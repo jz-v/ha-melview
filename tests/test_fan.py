@@ -77,6 +77,7 @@ async def test_unknown_preset_and_speed(
         (SERVICE_TURN_OFF, {}, ["PW0"]),
         (SERVICE_SET_PRESET_MODE, {ATTR_PRESET_MODE: "Bypass"}, ["MD7"]),
         (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 50}, ["FS3.00"]),
+        (SERVICE_SET_PERCENTAGE, {ATTR_PERCENTAGE: 0}, ["PW0"]),
     ],
 )
 async def test_actions(
