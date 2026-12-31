@@ -638,13 +638,18 @@ class MelViewDevice:
         """Set the horizontal air direction by label."""
         return await self.async_send_command(f"AH{HORIZONTAL_VANE_CODES[position]}")
 
+    @staticmethod
+    def _zone_command_id(zoneid):
+        """Return the zone number used in commands, where zone 10 is 0 as in the MelView app."""
+        return 0 if zoneid == 10 else zoneid
+
     async def async_enable_zone(self, zoneid):
         """Turn on a zone."""
-        return await self.async_send_command(f"Z{zoneid}1")
+        return await self.async_send_command(f"Z{self._zone_command_id(zoneid)}1")
 
     async def async_disable_zone(self, zoneid):
         """Turn off a zone."""
-        return await self.async_send_command(f"Z{zoneid}0")
+        return await self.async_send_command(f"Z{self._zone_command_id(zoneid)}0")
 
     async def async_power_on(self):
         """Turn on the unit."""

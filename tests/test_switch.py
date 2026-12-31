@@ -51,6 +51,25 @@ async def test_turn_zones_on_and_off(
     assert hass.states.get(LOUNGE).state == STATE_OFF
 
 
+async def test_turn_zone_ten_on_and_off(
+    hass: HomeAssistant, melview_api: MelViewApi, config_entry: MockConfigEntry
+) -> None:
+    """Zone 10 is sent as zone 0, as in the MelView app."""
+    melview_api.unit["zones"].append({"zoneid": 10, "name": "Study", "status": 0})
+    await setup_entry(hass, config_entry)
+
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_ON, {ATTR_ENTITY_ID: STUDY}, blocking=True
+    )
+    assert hass.states.get(STUDY).state == STATE_ON
+    await hass.services.async_call(
+        SWITCH_DOMAIN, SERVICE_TURN_OFF, {ATTR_ENTITY_ID: STUDY}, blocking=True
+    )
+
+    assert melview_api.commands == ["Z01", "Z00"]
+    assert hass.states.get(STUDY).state == STATE_OFF
+
+
 async def test_zone_no_longer_reported(
     hass: HomeAssistant, melview_api: MelViewApi, init_integration: MockConfigEntry
 ) -> None:

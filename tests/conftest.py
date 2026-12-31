@@ -184,7 +184,8 @@ class MelViewApi:
         elif code == "AH":
             self.unit["airdirh"] = int(value)
         elif command[0] == "Z":
-            zone_id, status = int(command[1:-1]), int(command[-1])
+            # Zone 10 is sent as 0
+            zone_id, status = int(command[1:-1]) or 10, int(command[-1])
             for zone in self.unit["zones"]:
                 if zone["zoneid"] == zone_id:
                     zone["status"] = status
