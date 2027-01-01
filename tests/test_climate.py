@@ -530,21 +530,21 @@ async def test_zones_set_temperature(
 
 VERTICAL = [
     "Auto",
-    "Position 1",
-    "Position 2",
-    "Position 3",
-    "Position 4",
-    "Position 5",
+    "Top",
+    "Upper-Middle",
+    "Middle",
+    "Lower-Middle",
+    "Bottom",
     "Swing",
 ]
 HORIZONTAL = [
     "Auto",
     "Left",
-    "Left-Centre",
+    "Centre-Left",
     "Centre",
-    "Right-Centre",
+    "Centre-Right",
     "Right",
-    "Left-Right",
+    "Split",
     "Swing",
 ]
 SWING = ClimateEntityFeature.SWING_MODE | ClimateEntityFeature.SWING_HORIZONTAL_MODE
@@ -564,7 +564,7 @@ async def test_air_direction(
     await setup_entry(hass, config_entry)
 
     state = hass.states.get(CLIMATE)
-    assert state.attributes[ATTR_SWING_MODE] == "Position 5"
+    assert state.attributes[ATTR_SWING_MODE] == "Bottom"
     assert state.attributes[ATTR_SWING_MODES] == VERTICAL
     assert state.attributes[ATTR_SWING_HORIZONTAL_MODE] == "Auto"
     assert state.attributes[ATTR_SWING_HORIZONTAL_MODES] == HORIZONTAL
@@ -635,10 +635,11 @@ async def test_unoffered_air_direction_shown(
 @pytest.mark.parametrize(
     ("service", "data", "command"),
     [
+        (SERVICE_SET_SWING_MODE, {ATTR_SWING_MODE: "Top"}, "AV1"),
         (SERVICE_SET_SWING_MODE, {ATTR_SWING_MODE: "Swing"}, "AV7"),
         (
             SERVICE_SET_SWING_HORIZONTAL_MODE,
-            {ATTR_SWING_HORIZONTAL_MODE: "Left-Right"},
+            {ATTR_SWING_HORIZONTAL_MODE: "Split"},
             "AH8",
         ),
     ],

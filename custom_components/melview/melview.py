@@ -48,25 +48,26 @@ LOSSNAY_PRESETS = {
     "Auto Lossnay": 3,
 }
 
-# Air direction codes in airdir/airdirh and the AV/AH commands, named as in
-# the MelView app but with Centre throughout (the app also uses Center)
+# Air direction codes in airdir/airdirh and the AV/AH commands. The MelView
+# app and Mitsubishi manuals only show pictures: vertical 1 blows level and 5
+# straight down, and horizontal 8 blows both left and right
 VERTICAL_VANE = {
     0: "Auto",
-    1: "Position 1",
-    2: "Position 2",
-    3: "Position 3",
-    4: "Position 4",
-    5: "Position 5",
+    1: "Top",
+    2: "Upper-Middle",
+    3: "Middle",
+    4: "Lower-Middle",
+    5: "Bottom",
     7: "Swing",
 }
 HORIZONTAL_VANE = {
     0: "Auto",
     1: "Left",
-    2: "Left-Centre",
+    2: "Centre-Left",
     3: "Centre",
-    4: "Right-Centre",
+    4: "Centre-Right",
     5: "Right",
-    8: "Left-Right",
+    8: "Split",
     12: "Swing",
 }
 VERTICAL_VANE_CODES = {label: code for code, label in VERTICAL_VANE.items()}
